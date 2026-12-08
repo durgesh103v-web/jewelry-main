@@ -1144,6 +1144,114 @@ router.post('/licenses/:id/status', requireSuperAdmin, adminActionLimiter, async
 })
 
 // ----------------------------------------------------------------------------
+// 4.5. DELETE OPERATIONS
+// ----------------------------------------------------------------------------
+
+/**
+ * DELETE /api/admin/licenses/:id
+ * Permanently deletes a product key / license record.
+ * Only allowed when status is AVAILABLE or REVOKED (not bound to an active machine).
+ */
+router.delete('/licenses/:id', requireSuperAdmin, adminActionLimiter, async (req, res) => {
+  try {
+    const license = await License.findById(req.params.id).populate('shopId')
+    if (!license) {
+      return res.status(404).json({ success: false, message: 'License not found.' })
+    }
+
+    if (['ACTIVE', 'SUSPENDED'].includes(license.status)) {
+      return res.status(400).json({
+        success: false,
+        message: `Cannot delete a license with status "${license.status}". Revoke it first.`
+      })
+    }
+
+    // Clear the reference on the linked Shop (if any)
+    if (license.shopId && license.shopId._id) {
+      await Shop.findByIdAndUpdate(license.shopId._id, { $unset: { licenseId: 1 } })
+    }
+
+    await License.findByIdAndDelete(req.params.id)
+
+    await logAudit({
+      adminId: req.admin._id,
+      adminUsername: req.admin.username,
+      action: 'LICENSE_DELETED',
+      targetType: 'LICENSE',
+      targetId: req.params.id,
+      details: {
+        productKeyMasked: license.productKeyMasked,
+        shopId: license.shopId?.shopId,
+        shopName: license.shopId?.shopName
+      },
+      ipAddress: getClientIp(req),
+      userAgent: req.headers['user-agent']
+    })
+
+    return res.json({ success: true, message: 'Product key deleted successfully.' })
+  } catch (err) {
+    console.error('Delete license error:', err)
+    return res.status(500).json({ success: false, message: err.message })
+  }
+})
+
+/**
+ * DELETE /api/admin/owners/:id
+ * Permanently deletes an owner account.
+ * Also cascades deletion to the linked Shop and License.
+ */
+router.delete('/owners/:id', requireSuperAdmin, adminActionLimiter, async (req, res) => {
+  try {
+    const owner = await OwnerAccount.findById(req.params.id).populate({
+      path: 'shopId',
+      populate: { path: 'licenseId' }
+    })
+    if (!owner) {
+      return res.status(404).json({ success: false, message: 'Owner account not found.' })
+    }
+
+    const shop = owner.shopId
+    const auditDetails = {
+      username: owner.username,
+      shopIdentifier: owner.shopIdentifier,
+      shopName: shop?.shopName
+    }
+
+    // Cascade: delete linked license
+    if (shop?.licenseId) {
+      await License.findByIdAndDelete(shop.licenseId._id || shop.licenseId)
+    }
+
+    // Cascade: delete linked shop
+    if (shop?._id) {
+      await Shop.findByIdAndDelete(shop._id)
+    }
+
+    // Delete the owner account itself
+    await OwnerAccount.findByIdAndDelete(req.params.id)
+
+    await logAudit({
+      adminId: req.admin._id,
+      adminUsername: req.admin.username,
+      action: 'OWNER_DELETED',
+      targetType: 'OWNER_ACCOUNT',
+      targetId: owner.username,
+      details: auditDetails,
+      ipAddress: getClientIp(req),
+      userAgent: req.headers['user-agent']
+    })
+
+    return res.json({
+      success: true,
+      message: `Owner account "${owner.username}", linked shop, and product key deleted successfully.`
+    })
+  } catch (err) {
+    console.error('Delete owner error:', err)
+    return res.status(500).json({ success: false, message: err.message })
+  }
+})
+
+// ----------------------------------------------------------------------------
 // 5. AUDIT LOGS
 // ----------------------------------------------------------------------------
 

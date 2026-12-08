@@ -231,6 +231,16 @@ export const adminApi = {
       }
     ),
 
+  deleteLicense: (id: string) =>
+    apiRequest<{ success: boolean; message: string }>(`/admin/licenses/${id}`, {
+      method: 'DELETE'
+    }),
+
+  deleteOwner: (id: string) =>
+    apiRequest<{ success: boolean; message: string }>(`/admin/owners/${id}`, {
+      method: 'DELETE'
+    }),
+
   // Audit Logs
   getAuditLogs: (params: { page?: number; limit?: number; action?: string } = {}) => {
     const query = new URLSearchParams()

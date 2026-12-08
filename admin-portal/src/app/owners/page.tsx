@@ -8,19 +8,17 @@ import { adminApi } from '@/lib/api'
 import { OwnerAccountRecord } from '@/types'
 import {
   Search,
-  Filter,
   Users,
-  ShieldAlert,
   CheckCircle,
   AlertTriangle,
   Clock,
-  Key,
   ExternalLink,
-  Store,
   ChevronLeft,
   ChevronRight,
   ShieldCheck,
-  Lock
+  Lock,
+  Trash2,
+  X
 } from 'lucide-react'
 
 export default function OwnersPage() {
@@ -31,6 +29,11 @@ export default function OwnersPage() {
   const [provisioningFilter, setProvisioningFilter] = useState('')
   const [accountStatusFilter, setAccountStatusFilter] = useState('')
   const [loading, setLoading] = useState(true)
+
+  // Delete state
+  const [deleteTarget, setDeleteTarget] = useState<OwnerAccountRecord | null>(null)
+  const [deleting, setDeleting] = useState(false)
+  const [deleteError, setDeleteError] = useState('')
 
   const loadOwners = async () => {
     try {
@@ -61,6 +64,26 @@ export default function OwnersPage() {
     e.preventDefault()
     setPage(1)
     loadOwners()
+  }
+
+  const handleDeleteClick = (owner: OwnerAccountRecord) => {
+    setDeleteError('')
+    setDeleteTarget(owner)
+  }
+
+  const handleDeleteConfirm = async () => {
+    if (!deleteTarget) return
+    try {
+      setDeleting(true)
+      setDeleteError('')
+      await adminApi.deleteOwner(deleteTarget._id)
+      setDeleteTarget(null)
+      loadOwners()
+    } catch (err: any) {
+      setDeleteError(err?.message || 'Failed to delete owner account.')
+    } finally {
+      setDeleting(false)
+    }
   }
 
   return (
@@ -229,13 +252,22 @@ export default function OwnersPage() {
 
                         {/* Actions */}
                         <td className="py-4 px-6 text-right">
-                          <Link
-                            href={`/owners/${o._id}`}
-                            className="inline-flex items-center gap-1.5 px-3 py-1.5 rounded-xl border border-slate-200 bg-white hover:bg-slate-50 text-slate-700 text-xs font-semibold shadow-sm transition-all"
-                          >
-                            <span>Manage</span>
-                            <ExternalLink className="w-3.5 h-3.5 text-slate-400" />
-                          </Link>
+                          <div className="flex items-center justify-end gap-2">
+                            <Link
+                              href={`/owners/${o._id}`}
+                              className="inline-flex items-center gap-1.5 px-3 py-1.5 rounded-xl border border-slate-200 bg-white hover:bg-slate-50 text-slate-700 text-xs font-semibold shadow-sm transition-all"
+                            >
+                              <span>Manage</span>
+                              <ExternalLink className="w-3.5 h-3.5 text-slate-400" />
+                            </Link>
+                            <button
+                              onClick={() => handleDeleteClick(o)}
+                              title="Delete owner account and all linked data"
+                              className="p-1.5 rounded-xl border border-rose-200 bg-rose-50 text-rose-600 hover:bg-rose-100 transition-colors"
+                            >
+                              <Trash2 className="w-3.5 h-3.5" />
+                            </button>
+                          </div>
                         </td>
                       </tr>
                     )
@@ -270,6 +302,81 @@ export default function OwnersPage() {
           </div>
         </div>
       </main>
+
+      {/* Delete Owner Confirmation Modal */}
+      {deleteTarget && (
+        <div className="fixed inset-0 z-50 flex items-center justify-center bg-black/40 backdrop-blur-sm">
+          <div className="bg-white rounded-2xl shadow-2xl border border-slate-200 w-full max-w-md mx-4 p-6 space-y-4">
+            {/* Header */}
+            <div className="flex items-start justify-between gap-3">
+              <div className="flex items-center gap-3">
+                <div className="w-10 h-10 rounded-full bg-rose-100 flex items-center justify-center shrink-0">
+                  <AlertTriangle className="w-5 h-5 text-rose-600" />
+                </div>
+                <div>
+                  <h2 className="text-sm font-bold text-slate-900">Delete Owner Account</h2>
+                  <p className="text-xs text-slate-500 mt-0.5">This will also delete the linked shop and product key.</p>
+                </div>
+              </div>
+              <button
+                onClick={() => setDeleteTarget(null)}
+                className="text-slate-400 hover:text-slate-600 p-1 rounded-lg"
+              >
+                <X className="w-4 h-4" />
+              </button>
+            </div>
+
+            {/* Owner Info */}
+            <div className="bg-slate-50 rounded-xl p-4 space-y-1 text-xs">
+              <div className="flex justify-between">
+                <span className="text-slate-500">Username</span>
+                <span className="font-mono font-bold text-slate-900">{deleteTarget.username}</span>
+              </div>
+              <div className="flex justify-between">
+                <span className="text-slate-500">Shop</span>
+                <span className="font-semibold text-slate-700">
+                  {(deleteTarget.shopId as any)?.shopName || deleteTarget.shopIdentifier || 'N/A'}
+                </span>
+              </div>
+              <div className="flex justify-between">
+                <span className="text-slate-500">Shop ID</span>
+                <span className="font-mono text-amber-700 font-semibold">
+                  {deleteTarget.shopIdentifier || 'N/A'}
+                </span>
+              </div>
+            </div>
+
+            <p className="text-xs text-slate-600">
+              The owner account, its associated shop record, and the linked product key will all be <strong>permanently deleted</strong>. This action cannot be undone.
+            </p>
+
+            {deleteError && (
+              <div className="bg-rose-50 border border-rose-200 rounded-lg px-3 py-2 text-xs text-rose-700 font-semibold">
+                {deleteError}
+              </div>
+            )}
+
+            {/* Actions */}
+            <div className="flex items-center justify-end gap-3 pt-1">
+              <button
+                onClick={() => setDeleteTarget(null)}
+                disabled={deleting}
+                className="px-4 py-2 rounded-xl border border-slate-200 bg-white text-slate-700 text-xs font-semibold hover:bg-slate-50 disabled:opacity-50"
+              >
+                Cancel
+              </button>
+              <button
+                onClick={handleDeleteConfirm}
+                disabled={deleting}
+                className="px-4 py-2 rounded-xl bg-rose-600 hover:bg-rose-700 text-white text-xs font-bold shadow-sm disabled:opacity-60 flex items-center gap-1.5"
+              >
+                <Trash2 className="w-3.5 h-3.5" />
+                {deleting ? 'Deleting...' : 'Delete Everything'}
+              </button>
+            </div>
+          </div>
+        </div>
+      )}
     </DashboardLayout>
   )
 }
