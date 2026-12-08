@@ -34,6 +34,9 @@ export interface CheckSyncParams {
 export interface CheckSyncResult {
   success: boolean
   syncPending: boolean
+  blocked?: boolean
+  shopStatus?: string
+  licenseStatus?: string
   serverCredentialVersion?: number
   lastAcknowledgedVersion?: number
   isTemporaryPassword?: boolean
@@ -72,6 +75,8 @@ export interface ILicenseServerClient {
     product: string
     appVersion: string
   }): Promise<{ success: boolean; signedLicense?: SignedLicense; message?: string }>
+
+  deactivate(params: { productKey: string; machineId: string }): Promise<{ success: boolean; message?: string }>
 
   provisionOwner(params: ProvisionOwnerParams): Promise<ProvisionOwnerResult>
   checkSync(params: CheckSyncParams): Promise<CheckSyncResult>
@@ -223,6 +228,22 @@ export class HttpLicenseServerClient implements ILicenseServerClient {
         success: false,
         message: error.message || 'Unable to connect to license server. Please verify your internet connection.'
       }
+    }
+  }
+
+  async deactivate(params: {
+    productKey: string
+    machineId: string
+  }): Promise<{ success: boolean; message?: string }> {
+    try {
+      return await this.postJson<{ success: boolean; message?: string }>(
+        '/api/licenses/deactivate',
+        params as unknown as Record<string, unknown>
+      )
+    } catch (err: unknown) {
+      const error = err as Error
+      // Treat network failure as a silent success — local file is still cleared
+      return { success: true, message: error.message }
     }
   }
 

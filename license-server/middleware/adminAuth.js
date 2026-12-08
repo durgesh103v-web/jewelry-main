@@ -71,8 +71,9 @@ function verifyCsrfHeader(req, res, next) {
     return next()
   }
 
-  // Exempt public client endpoints like activation that are called directly from desktop Electron
-  if (req.path.startsWith('/api/licenses/activate')) {
+  // Exempt all public desktop client endpoints — called directly from Electron,
+  // which cannot attach browser-restricted custom headers
+  if (req.path.startsWith('/api/licenses/')) {
     return next()
   }
 

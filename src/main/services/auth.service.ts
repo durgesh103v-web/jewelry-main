@@ -394,6 +394,10 @@ export const authService = {
             localCredentialVersion: user.credential_version || 1
           })
 
+          if (syncStatus.success && syncStatus.blocked && syncStatus.message) {
+            throw new Error(syncStatus.message)
+          }
+
           if (syncStatus.success && syncStatus.syncPending) {
             // Central server has a newer credential version!
             // Test if the password entered matches the newly issued central credentials.

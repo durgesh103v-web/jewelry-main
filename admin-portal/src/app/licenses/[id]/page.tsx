@@ -73,7 +73,10 @@ export default function LicenseDetailsPage() {
       const res = await adminApi.resetMachineBinding(licenseId, resetReason)
       if (res.success) {
         setShowResetMachineModal(false)
-        setSuccessToast('Machine hardware binding cleared. License is now unbound and available for a new workstation.')
+        const newStatus = res.license?.status || 'AVAILABLE'
+        setSuccessToast(
+          `Machine hardware binding cleared. License is now ${newStatus} — the workstation slot is released.`
+        )
         loadLicenseData()
       }
     } catch (err: any) {
@@ -91,7 +94,7 @@ export default function LicenseDetailsPage() {
       const res = await adminApi.updateLicenseStatus(licenseId, showStatusModal, statusReason)
       if (res.success) {
         setShowStatusModal(null)
-        setSuccessToast(`License status updated to ${showStatusModal}.`)
+        setSuccessToast(`License status updated to ${res.license?.status || showStatusModal}.`)
         loadLicenseData()
       }
     } catch (err: any) {

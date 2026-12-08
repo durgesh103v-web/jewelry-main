@@ -13,7 +13,7 @@ import {
 import { getFriendlyErrorMessage } from '../../utils/getFriendlyErrorMessage'
 
 type Props = {
-  onActivated: (license: LicenseInfo) => void
+  onActivated: () => void
   initialMessage?: string
 }
 
@@ -61,7 +61,7 @@ function ActivationScreen({ onActivated, initialMessage }: Props): React.JSX.Ele
       const result = await window.api.license.activate({ productKey: trimmed })
 
       if (result.success && result.license) {
-        onActivated(result.license)
+        onActivated()
       } else {
         setError(result.message || 'Activation failed. Please check your product key.')
       }

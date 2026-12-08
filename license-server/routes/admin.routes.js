@@ -643,69 +643,6 @@ router.post('/shops/:id/status', requireSuperAdmin, adminActionLimiter, async (r
   }
 })
 
-/**
- * POST /api/admin/shops/:id/rotate-credentials
- * Safely generates replacement temporary password or recovery key if customer lost original
- */
-router.post('/shops/:id/rotate-credentials', requireSuperAdmin, adminActionLimiter, async (req, res) => {
-  try {
-    const { rotatePassword = false, rotateRecoveryKey = false } = req.body
-
-    if (!rotatePassword && !rotateRecoveryKey) {
-      return res.status(400).json({ success: false, message: 'Specify at least rotatePassword or rotateRecoveryKey.' })
-    }
-
-    const shop = await Shop.findById(req.params.id).populate('ownerAccountId')
-    if (!shop || !shop.ownerAccountId) {
-      return res.status(404).json({ success: false, message: 'Shop or linked Owner Account not found.' })
-    }
-
-    const owner = shop.ownerAccountId
-    const result = { shopId: shop.shopId, username: owner.username }
-
-    if (rotatePassword) {
-      const newTempPassword = generateTemporaryPassword()
-      owner.passwordHash = await hashPassword(newTempPassword)
-      owner.isTemporaryPassword = true
-      owner.passwordVersion = (owner.passwordVersion || 1) + 1
-      result.newTemporaryPassword = newTempPassword
-    }
-
-    if (rotateRecoveryKey) {
-      const newRecoveryKey = generateRecoveryKey()
-      owner.recoveryKeyHash = hashSecretKey(newRecoveryKey)
-      owner.recoveryKeyVersion = (owner.recoveryKeyVersion || 1) + 1
-      result.newRecoveryKey = newRecoveryKey
-    }
-
-    owner.credentialVersion = (owner.credentialVersion || 1) + 1
-    await owner.save()
-
-    await logAudit({
-      adminId: req.admin._id,
-      adminUsername: req.admin.username,
-      action: 'CREDENTIAL_ROTATION',
-      targetType: 'OWNER_ACCOUNT',
-      targetId: owner.username,
-      details: {
-        shopId: shop.shopId,
-        rotatedPassword: Boolean(rotatePassword),
-        rotatedRecoveryKey: Boolean(rotateRecoveryKey)
-      },
-      ipAddress: getClientIp(req),
-      userAgent: req.headers['user-agent']
-    })
-
-    return res.json({
-      success: true,
-      message: 'Credentials rotated successfully. Secrets are shown once below.',
-      credentials: result
-    })
-  } catch (err) {
-    return res.status(500).json({ success: false, message: err.message })
-  }
-})
-
 // ----------------------------------------------------------------------------
 // 3.5. OWNER ACCOUNTS & DIRECT CREDENTIAL MANAGEMENT
 // ----------------------------------------------------------------------------
@@ -1043,6 +980,17 @@ router.post('/licenses/:id/reset-machine', requireSuperAdmin, adminActionLimiter
     }
     await license.save()
 
+    // Clear the stale provisioning marker on the linked OwnerAccount
+    if (license.shopId) {
+      const shopRef = typeof license.shopId === 'object' ? license.shopId._id : license.shopId
+      const linkedShop = await Shop.findById(shopRef)
+      if (linkedShop && linkedShop.ownerAccountId) {
+        await OwnerAccount.findByIdAndUpdate(linkedShop.ownerAccountId, {
+          $set: { isProvisioned: false, provisionedMachineId: null }
+        })
+      }
+    }
+
     await logAudit({
       adminId: req.admin._id,
       adminUsername: req.admin.username,
@@ -1215,6 +1163,14 @@ router.delete('/owners/:id', requireSuperAdmin, adminActionLimiter, async (req, 
       username: owner.username,
       shopIdentifier: owner.shopIdentifier,
       shopName: shop?.shopName
+    }
+
+    // Guard: refuse to delete an active shop to prevent wiping a live installation
+    if (shop && shop.status === 'ACTIVE') {
+      return res.status(400).json({
+        success: false,
+        message: 'Cannot delete an owner account with an ACTIVE shop. Archive or suspend the shop first.'
+      })
     }
 
     // Cascade: delete linked license

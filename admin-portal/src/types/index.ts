@@ -101,7 +101,7 @@ export interface LicenseRecord {
   }
   productKeyMasked: string
   edition: 'BASIC' | 'PROFESSIONAL' | 'ENTERPRISE'
-  status: 'AVAILABLE' | 'ACTIVE' | 'SUSPENDED' | 'REVOKED' | 'EXPIRED' | 'ARCHIVED'
+  status: 'AVAILABLE' | 'ACTIVE' | 'SUSPENDED' | 'REVOKED' | 'EXPIRED'
   customerName?: string
   customerEmail?: string
   firmName?: string

@@ -45,6 +45,13 @@ export default function DashboardPage() {
       <Header title="Executive Overview" />
 
       <main className="p-8 space-y-8 max-w-7xl">
+        {/* Error Banner */}
+        {error && (
+          <div className="bg-rose-50 border border-rose-200 rounded-xl px-4 py-3 text-xs text-rose-700 font-semibold">
+            {error}
+          </div>
+        )}
+
         {/* Metric Cards Grid */}
         <div className="grid grid-cols-1 sm:grid-cols-2 lg:grid-cols-4 gap-4">
           {/* Total Shops */}

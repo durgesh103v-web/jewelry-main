@@ -62,14 +62,20 @@ export default function OwnersPage() {
 
   const handleSearchSubmit = (e: React.FormEvent) => {
     e.preventDefault()
-    setPage(1)
-    loadOwners()
+    if (page !== 1) {
+      setPage(1) // triggers the effect
+    } else {
+      loadOwners()
+    }
   }
 
   const handleDeleteClick = (owner: OwnerAccountRecord) => {
     setDeleteError('')
     setDeleteTarget(owner)
   }
+
+  const canDeleteOwner = (o: OwnerAccountRecord) =>
+    o.shopId?.status !== 'ACTIVE'
 
   const handleDeleteConfirm = async () => {
     if (!deleteTarget) return
@@ -262,8 +268,13 @@ export default function OwnersPage() {
                             </Link>
                             <button
                               onClick={() => handleDeleteClick(o)}
-                              title="Delete owner account and all linked data"
-                              className="p-1.5 rounded-xl border border-rose-200 bg-rose-50 text-rose-600 hover:bg-rose-100 transition-colors"
+                              disabled={!canDeleteOwner(o)}
+                              title={
+                                canDeleteOwner(o)
+                                  ? 'Delete owner account and all linked data'
+                                  : 'Archive or suspend the shop before deleting'
+                              }
+                              className="p-1.5 rounded-xl border border-rose-200 bg-rose-50 text-rose-600 hover:bg-rose-100 disabled:opacity-30 disabled:cursor-not-allowed transition-colors"
                             >
                               <Trash2 className="w-3.5 h-3.5" />
                             </button>

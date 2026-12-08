@@ -489,7 +489,71 @@ app.post('/api/licenses/provision-owner', provisioningLimiter, async (req, res) 
 })
 
 // ----------------------------------------------------------------------------
-// 3.2. CREDENTIAL SYNCHRONIZATION TELEMETRY & ACKNOWLEDGEMENT
+// 3.3. DESKTOP CLIENT SELF-DEACTIVATION (voluntary unbind)
+// ----------------------------------------------------------------------------
+app.post('/api/licenses/deactivate', activationLimiter, async (req, res) => {
+  try {
+    const { productKey, machineId } = req.body
+    const clientIp = req.headers['x-forwarded-for'] || req.socket.remoteAddress || '127.0.0.1'
+
+    if (!machineId) {
+      return res.status(400).json({ success: false, message: 'machineId is required.' })
+    }
+
+    // Find license by machineId (preferred — desktop never stores plaintext key)
+    // Fall back to productKey hash if provided
+    let licenseDoc = await License.findOne({ boundMachineId: machineId })
+
+    if (!licenseDoc && productKey) {
+      const keyHash = hashSecretKey(productKey.trim().toUpperCase())
+      licenseDoc = await License.findOne({ $or: [{ productKeyHash: keyHash }, { productKey: productKey.trim().toUpperCase() }] })
+    }
+
+    if (!licenseDoc) {
+      // Key not found — just acknowledge; local file will be cleared anyway
+      return res.json({ success: true, message: 'License record not found; local deactivation acknowledged.' })
+    }
+
+    // Only clear binding if the requesting machine is the currently bound one
+    if (licenseDoc.boundMachineId !== machineId) {
+      return res.json({ success: true, message: 'Machine mismatch; local deactivation acknowledged without server change.' })
+    }
+
+    // Clear machine binding and reset to AVAILABLE
+    if (licenseDoc.status === 'ACTIVE') {
+      licenseDoc.status = 'AVAILABLE'
+    }
+    licenseDoc.boundMachineId = null
+    await licenseDoc.save()
+
+    // Clear the stale OwnerAccount provisioning marker
+    if (licenseDoc.shopId) {
+      const linkedShop = await Shop.findById(licenseDoc.shopId)
+      if (linkedShop && linkedShop.ownerAccountId) {
+        await OwnerAccount.findByIdAndUpdate(linkedShop.ownerAccountId, {
+          $set: { isProvisioned: false, provisionedMachineId: null }
+        })
+      }
+    }
+
+    await logAudit({
+      action: 'LICENSE_SELF_DEACTIVATED',
+      targetType: 'LICENSE',
+      targetId: licenseDoc._id.toString(),
+      details: { machineId, clientIp },
+      ipAddress: clientIp,
+      userAgent: req.headers['user-agent']
+    })
+
+    return res.json({ success: true, message: 'License deactivated and machine binding cleared.' })
+  } catch (err) {
+    console.error('Deactivation error:', err)
+    return res.status(500).json({ success: false, message: err.message })
+  }
+})
+
+// ----------------------------------------------------------------------------
+// 3.4. CREDENTIAL SYNCHRONIZATION TELEMETRY & ACKNOWLEDGEMENT
 // ----------------------------------------------------------------------------
 app.post('/api/licenses/check-sync', syncLimiter, async (req, res) => {
   try {
@@ -500,13 +564,45 @@ app.post('/api/licenses/check-sync', syncLimiter, async (req, res) => {
     }
 
     const shop = await Shop.findOne({ shopId: String(shopId).trim().toUpperCase() })
-    if (!shop || shop.status !== 'ACTIVE') {
-      return res.json({ success: true, syncPending: false, status: shop?.status || 'NOT_FOUND' })
+    if (!shop) {
+      return res.json({ success: true, syncPending: false, shopStatus: 'NOT_FOUND' })
+    }
+
+    // Surface shop suspension / archive so the desktop app can block login
+    if (shop.status !== 'ACTIVE') {
+      return res.json({
+        success: true,
+        syncPending: false,
+        shopStatus: shop.status,
+        blocked: true,
+        message: shop.status === 'SUSPENDED'
+          ? 'This showroom has been suspended by the administrator.'
+          : 'This showroom has been archived.'
+      })
     }
 
     const license = await License.findById(shop.licenseId)
-    if (!license || license.boundMachineId !== machineId || license.status !== 'ACTIVE') {
-      return res.json({ success: true, syncPending: false })
+    if (!license) {
+      return res.json({ success: true, syncPending: false, licenseStatus: 'NOT_FOUND' })
+    }
+
+    // Surface license suspension / revocation
+    if (license.status !== 'ACTIVE') {
+      return res.json({
+        success: true,
+        syncPending: false,
+        licenseStatus: license.status,
+        blocked: license.status === 'SUSPENDED' || license.status === 'REVOKED',
+        message: license.status === 'SUSPENDED'
+          ? 'The commercial license for this showroom has been suspended.'
+          : license.status === 'REVOKED'
+          ? 'The commercial license for this showroom has been permanently revoked.'
+          : `License status: ${license.status}`
+      })
+    }
+
+    if (license.boundMachineId !== machineId) {
+      return res.json({ success: true, syncPending: false, licenseStatus: 'MACHINE_MISMATCH' })
     }
 
     const owner = await OwnerAccount.findOne({ shopId: shop._id })
@@ -520,6 +616,9 @@ app.post('/api/licenses/check-sync', syncLimiter, async (req, res) => {
     return res.json({
       success: true,
       syncPending,
+      shopStatus: 'ACTIVE',
+      licenseStatus: 'ACTIVE',
+      blocked: false,
       serverCredentialVersion: serverVersion,
       lastAcknowledgedVersion: owner.lastAcknowledgedVersion || 0,
       isTemporaryPassword: Boolean(owner.isTemporaryPassword),
@@ -534,6 +633,9 @@ app.post('/api/licenses/check-sync', syncLimiter, async (req, res) => {
   }
 })
 
+// ----------------------------------------------------------------------------
+// 3.5. CREDENTIAL VERIFY PASSWORD
+// ----------------------------------------------------------------------------
 /**
  * POST /api/licenses/verify-password
  * Verifies newly supplied password against central Argon2id hash without exposing hashes or passwords.
@@ -555,8 +657,8 @@ app.post('/api/licenses/verify-password', verifyCredentialsLimiter, async (req, 
     }
 
     const license = await License.findById(shop.licenseId)
-    if (!license || license.status !== 'ACTIVE' || license.boundMachineId !== machineId) {
-      return res.status(403).json({ success: false, message: 'License hardware binding mismatch or license inactive.' })
+    if (!license || license.status === 'REVOKED' || license.boundMachineId !== machineId) {
+      return res.status(403).json({ success: false, message: 'License hardware binding mismatch or license revoked.' })
     }
 
     const owner = await OwnerAccount.findOne({ shopId: shop._id })
@@ -602,8 +704,8 @@ app.post('/api/licenses/verify-recovery-key', verifyCredentialsLimiter, async (r
     }
 
     const license = await License.findById(shop.licenseId)
-    if (!license || license.status !== 'ACTIVE' || license.boundMachineId !== machineId) {
-      return res.status(403).json({ success: false, message: 'License hardware binding mismatch or license inactive.' })
+    if (!license || license.status === 'REVOKED' || license.boundMachineId !== machineId) {
+      return res.status(403).json({ success: false, message: 'License hardware binding mismatch or license revoked.' })
     }
 
     const owner = await OwnerAccount.findOne({ shopId: shop._id })
@@ -627,6 +729,9 @@ app.post('/api/licenses/verify-recovery-key', verifyCredentialsLimiter, async (r
   }
 })
 
+// ----------------------------------------------------------------------------
+// 3.6. ACK SYNC
+// ----------------------------------------------------------------------------
 app.post('/api/licenses/ack-sync', syncLimiter, async (req, res) => {
   try {
     const { shopId, username, machineId, acknowledgedVersion } = req.body
@@ -639,7 +744,7 @@ app.post('/api/licenses/ack-sync', syncLimiter, async (req, res) => {
     if (!shop) return res.status(404).json({ success: false, message: 'Shop not found.' })
 
     const license = await License.findById(shop.licenseId)
-    if (!license || license.boundMachineId !== machineId) {
+    if (!license || (license.boundMachineId !== null && license.boundMachineId !== machineId)) {
       return res.status(403).json({ success: false, message: 'Machine not authorized for this shop.' })
     }
 

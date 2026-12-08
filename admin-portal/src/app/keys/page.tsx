@@ -52,6 +52,15 @@ export default function ProductKeysPage() {
     loadData()
   }, [page])
 
+  const handleSearchSubmit = (e: React.FormEvent) => {
+    e.preventDefault()
+    if (page !== 1) {
+      setPage(1) // triggers the effect which calls loadData
+    } else {
+      loadData() // already page 1, trigger manually
+    }
+  }
+
   const handleDeleteClick = (lic: LicenseRecord) => {
     setDeleteError('')
     setDeleteTarget(lic)
@@ -83,11 +92,7 @@ export default function ProductKeysPage() {
         {/* Top Control Bar */}
         <div className="flex flex-col sm:flex-row items-stretch sm:items-center justify-between gap-4">
           <form
-            onSubmit={(e) => {
-              e.preventDefault()
-              setPage(1)
-              loadData()
-            }}
+            onSubmit={handleSearchSubmit}
             className="flex-1 max-w-md relative"
           >
             <Search className="w-4 h-4 text-slate-400 absolute left-3.5 top-1/2 -translate-y-1/2 pointer-events-none" />

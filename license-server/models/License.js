@@ -83,7 +83,7 @@ const LicenseSchema = new mongoose.Schema(
     },
     status: {
       type: String,
-      enum: ['AVAILABLE', 'ACTIVE', 'SUSPENDED', 'REVOKED', 'EXPIRED', 'ARCHIVED'],
+      enum: ['AVAILABLE', 'ACTIVE', 'SUSPENDED', 'REVOKED', 'EXPIRED'],
       default: 'AVAILABLE',
       index: true
     },
