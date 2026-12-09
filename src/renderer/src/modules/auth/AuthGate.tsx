@@ -42,7 +42,8 @@ function AuthGate(): React.JSX.Element {
           setPhase('login')
         }
       } catch {
-        if (!cancelled) setPhase('login')
+        // If license check itself failed (IPC/DB error), show activation screen to be safe
+        if (!cancelled) setPhase('activate')
       }
     }
 

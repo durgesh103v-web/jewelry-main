@@ -1,5 +1,6 @@
 import { ipcMain } from 'electron'
 import { licenseService } from '../services/licensing/license.service'
+import { authService } from '../services/auth.service'
 import type { LicenseFeature } from '../services/licensing/license.types'
 
 export function registerLicenseIpc(): void {
@@ -23,7 +24,11 @@ export function registerLicenseIpc(): void {
     return licenseService.getMachineId()
   })
 
-  ipcMain.handle('license:deactivate', () => {
-    return licenseService.deactivateLicense()
+  ipcMain.handle('license:deactivate', async () => {
+    // Clear server binding + local license file
+    const result = await licenseService.deactivateLicense()
+    // Also clear the auth session so the user is fully logged out
+    authService.logout()
+    return result
   })
 }

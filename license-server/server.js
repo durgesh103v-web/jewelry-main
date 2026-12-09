@@ -394,10 +394,52 @@ app.post('/api/licenses/provision-owner', provisioningLimiter, async (req, res) 
       })
     }
 
-    if (license.boundMachineId !== machineId) {
+    // Machine binding check:
+    // - If license is AVAILABLE (never activated or just reset by admin), bind it now atomically
+    // - If license is ACTIVE and bound to THIS machine, allow re-provisioning (e.g. app reinstall)
+    // - If license is ACTIVE and bound to a DIFFERENT machine, deny
+    if (!license.boundMachineId) {
+      // Atomic first bind — prevents race conditions
+      const now = new Date()
+      const atomicBound = await License.findOneAndUpdate(
+        { _id: license._id, boundMachineId: null },
+        {
+          $set: { boundMachineId: machineId, status: 'ACTIVE', activatedAt: now },
+          $push: {
+            activations: {
+              machineId,
+              activatedAt: now,
+              ipAddress: String(clientIp),
+              appVersion: '1.0.0'
+            }
+          }
+        },
+        { new: true }
+      )
+
+      if (!atomicBound) {
+        return res.status(409).json({
+          success: false,
+          message: 'Concurrent activation detected. Please retry in a moment.'
+        })
+      }
+
+      // Use the updated license for the rest of provisioning
+      license.boundMachineId = machineId
+      license.status = 'ACTIVE'
+
+      await logAudit({
+        action: 'LICENSE_BOUND_DURING_PROVISION',
+        targetType: 'LICENSE',
+        targetId: license._id.toString(),
+        details: { machineId, shopId: cleanShopId, clientIp },
+        ipAddress: clientIp,
+        userAgent: req.headers['user-agent']
+      })
+    } else if (license.boundMachineId !== machineId) {
       return res.status(403).json({
         success: false,
-        message: 'Hardware mismatch: This computer does not match the workstation bound to this showroom license.'
+        message: 'Hardware mismatch: This computer does not match the workstation bound to this showroom license. If you have changed hardware, ask your administrator to reset the machine binding.'
       })
     }
 

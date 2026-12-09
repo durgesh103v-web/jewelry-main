@@ -41,7 +41,7 @@ const changePasswordSchema = z.object({
 const resetPasswordSchema = z.object({
   username: z.string().trim().min(1, 'Username is required'),
   recoveryCode: z.string().trim().min(1, 'Master recovery code is required'),
-  newPassword: z.string().min(4, 'New password must be at least 4 characters').max(255)
+  newPassword: z.string().min(6, 'New password must be at least 6 characters').max(255)
 })
 
 type SingleUserRow = {
@@ -242,6 +242,7 @@ export const authService = {
     const id = existing?.id || uuidv4()
     const shopBusiness = centralResult.shop?.businessType || 'RETAIL'
     const shopName = centralResult.shop?.shopName || 'Jewellery Showroom'
+    const isTemp = centralResult.isTemporaryPassword !== false ? 1 : 0
     const credVer = centralResult.credentialVersion || 1
 
     // 2. Atomic SQLite Owner Provisioning
@@ -253,13 +254,13 @@ export const authService = {
           SET username = ?,
               password_hash = ?,
               full_name = ?,
-              is_temporary_password = 1,
+              is_temporary_password = ?,
               central_shop_id = ?,
               credential_version = ?,
               updated_at = ?
           WHERE id = ?
         `
-        ).run(data.username, hashPassword(data.temporaryPassword), shopName, data.shopId, credVer, now, existing.id)
+        ).run(data.username, hashPassword(data.temporaryPassword), shopName, isTemp, data.shopId, credVer, now, existing.id)
       } else {
         db.prepare(
           `
@@ -277,7 +278,7 @@ export const authService = {
           shopName,
           'ADMIN',
           1,
-          1,
+          isTemp,
           data.shopId,
           credVer,
           now,
@@ -301,7 +302,7 @@ export const authService = {
       username: data.username,
       role: 'ADMIN',
       businessType: shopBusiness,
-      isTemporaryPassword: true,
+      isTemporaryPassword: centralResult.isTemporaryPassword !== false, // respect server's flag
       centralShopId: data.shopId,
       credentialVersion: credVer
     }

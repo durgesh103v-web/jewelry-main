@@ -20,7 +20,12 @@ function verifyAdminToken(token) {
   const [data, sig] = token.split('.')
   const secret = process.env.SESSION_SECRET || 'jewel_sec_sess_99338877_production_grade_secret'
   const expectedSig = crypto.createHmac('sha256', secret).update(data).digest('base64url')
-  if (sig !== expectedSig) return null
+  // Timing-safe comparison to prevent timing-based signature oracle attacks
+  try {
+    if (!crypto.timingSafeEqual(Buffer.from(sig || ''), Buffer.from(expectedSig))) return null
+  } catch {
+    return null
+  }
   try {
     const payload = JSON.parse(Buffer.from(data, 'base64url').toString('utf8'))
     if (payload.exp && Date.now() > payload.exp) return null
