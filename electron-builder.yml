@@ -29,7 +29,7 @@ nsis:
   oneClick: false
   perMachine: false
   allowToChangeInstallationDirectory: true
-  deleteAppDataOnUninstall: false
+  deleteAppDataOnUninstall: true
 mac:
   category: public.app-category.business
   artifactName: ${name}-${version}-${arch}.${ext}

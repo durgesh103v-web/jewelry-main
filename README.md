@@ -52,3 +52,7 @@ $ git push origin v1.0.2
 ```
 
 You can also run the **Build and publish GitHub release** workflow manually and enter the existing release tag.
+
+### Windows uninstall behavior
+
+Uninstalling the Windows app removes its local app data, including the database, backups, and saved login information. Back up any data you need before uninstalling.
