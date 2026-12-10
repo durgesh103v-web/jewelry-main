@@ -22,6 +22,7 @@ import {
   History,
   Laptop,
   Check,
+  FileDown,
   X
 } from 'lucide-react'
 
@@ -43,6 +44,7 @@ export default function OwnerDetailsPage() {
   // Dialog States
   const [showPasswordModal, setShowPasswordModal] = useState(false)
   const [showRecoveryModal, setShowRecoveryModal] = useState(false)
+  const [showCredentialPdfModal, setShowCredentialPdfModal] = useState(false)
   const [showStatusModal, setShowStatusModal] = useState<null | 'ACTIVE' | 'SUSPENDED' | 'ARCHIVED'>(null)
   const [actionLoading, setActionLoading] = useState(false)
 
@@ -108,6 +110,20 @@ export default function OwnerDetailsPage() {
       }
     } catch (err: any) {
       alert(`Key rotation failed: ${err.message}`)
+    } finally {
+      setActionLoading(false)
+    }
+  }
+
+  const confirmCredentialPdfReissue = async () => {
+    try {
+      setActionLoading(true)
+      await adminApi.reissueOwnerOnboardingPdf(ownerId)
+      setShowCredentialPdfModal(false)
+      setSuccessToast('Replacement onboarding PDF downloaded. Previous credentials are now invalid.')
+      loadOwnerData()
+    } catch (err: any) {
+      alert(`Credential PDF reissue failed: ${err.message}`)
     } finally {
       setActionLoading(false)
     }
@@ -407,7 +423,7 @@ export default function OwnerDetailsPage() {
             </div>
           </div>
 
-          <div className="grid grid-cols-1 sm:grid-cols-3 gap-4 pt-2">
+          <div className="grid grid-cols-1 sm:grid-cols-2 xl:grid-cols-4 gap-4 pt-2">
             {/* Action 1: Temporary Password Reset */}
             <div className="p-4 rounded-xl border border-slate-200 bg-slate-50/50 space-y-3">
               <div className="flex items-center gap-2 text-xs font-bold text-slate-900">
@@ -444,7 +460,31 @@ export default function OwnerDetailsPage() {
               </button>
             </div>
 
-            {/* Action 3: Shop Status Controls */}
+            {/* Action 3: Reissue the one-time onboarding credential bundle */}
+            <div className="p-4 rounded-xl border border-amber-200 bg-amber-50/50 space-y-3">
+              <div className="flex items-center gap-2 text-xs font-bold text-slate-900">
+                <FileDown className="w-4 h-4 text-amber-600" />
+                Replace Onboarding PDF
+              </div>
+              <p className="text-[11px] text-slate-500">
+                Generates a replacement PDF with a new temporary password, recovery key, and product key.
+              </p>
+              <button
+                type="button"
+                onClick={() => setShowCredentialPdfModal(true)}
+                disabled={!license || ['REVOKED', 'EXPIRED'].includes(license.status) || actionLoading}
+                title={
+                  ['REVOKED', 'EXPIRED'].includes(license?.status)
+                    ? 'Credentials cannot be reissued for a revoked or expired license'
+                    : 'Replace the owner credentials and download a new onboarding PDF'
+                }
+                className="w-full h-9 rounded-xl bg-amber-600 hover:bg-amber-700 text-white text-xs font-bold shadow-sm transition-all cursor-pointer disabled:opacity-50 disabled:cursor-not-allowed"
+              >
+                Reissue &amp; Download PDF
+              </button>
+            </div>
+
+            {/* Action 4: Shop Status Controls */}
             <div className="p-4 rounded-xl border border-slate-200 bg-slate-50/50 space-y-3">
               <div className="flex items-center gap-2 text-xs font-bold text-slate-900">
                 <ShieldAlert className="w-4 h-4 text-slate-700" />
@@ -605,6 +645,45 @@ export default function OwnerDetailsPage() {
                   className="px-5 py-2 rounded-xl bg-slate-900 hover:bg-slate-800 text-white text-xs font-bold shadow-sm"
                 >
                   {actionLoading ? 'Rotating...' : 'Yes, Rotate Recovery Key'}
+                </button>
+              </div>
+            </div>
+          </div>
+        )}
+
+        {/* CONFIRMATION MODAL: REISSUE ONBOARDING CREDENTIALS */}
+        {showCredentialPdfModal && (
+          <div className="fixed inset-0 bg-slate-900/50 backdrop-blur-sm z-50 flex items-center justify-center p-4">
+            <div className="bg-white rounded-2xl border border-slate-200 max-w-lg w-full p-6 shadow-2xl space-y-4">
+              <div className="flex items-center gap-3 text-amber-600">
+                <AlertTriangle className="w-6 h-6" />
+                <h4 className="text-base font-bold text-slate-900">Replace All Onboarding Credentials?</h4>
+              </div>
+              <p className="text-xs text-slate-600 leading-relaxed">
+                This creates and downloads a replacement credential PDF for{' '}
+                <strong className="text-slate-900">{shop?.shopName}</strong>. It immediately invalidates the current
+                temporary password, recovery key, and product key. The owner must receive the new PDF; the license
+                status and workstation binding will remain unchanged.
+              </p>
+              <p className="text-xs text-rose-700 font-semibold">
+                The previous credentials cannot be restored. Workstations needing activation must use the new product key. Store and share the PDF securely.
+              </p>
+              <div className="flex justify-end gap-3 pt-3 border-t border-slate-100">
+                <button
+                  type="button"
+                  disabled={actionLoading}
+                  onClick={() => setShowCredentialPdfModal(false)}
+                  className="px-4 py-2 rounded-xl border border-slate-200 text-xs font-semibold text-slate-600 hover:bg-slate-50"
+                >
+                  Cancel
+                </button>
+                <button
+                  type="button"
+                  disabled={actionLoading}
+                  onClick={confirmCredentialPdfReissue}
+                  className="px-5 py-2 rounded-xl bg-amber-600 hover:bg-amber-700 text-white text-xs font-bold shadow-sm disabled:opacity-60"
+                >
+                  {actionLoading ? 'Replacing credentials...' : 'Confirm & Download PDF'}
                 </button>
               </div>
             </div>

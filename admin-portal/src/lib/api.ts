@@ -192,6 +192,37 @@ export const adminApi = {
       { method: 'POST' }
     ),
 
+  reissueOwnerOnboardingPdf: async (id: string) => {
+    const token = typeof window !== 'undefined' ? localStorage.getItem('jewel_admin_token') : null
+    const response = await fetch(`${API_BASE_URL}/admin/owners/${encodeURIComponent(id)}/reissue-onboarding-pdf`, {
+      method: 'POST',
+      credentials: 'include',
+      headers: {
+        'X-Requested-With': 'XMLHttpRequest',
+        ...(token ? { Authorization: `Bearer ${token}` } : {})
+      }
+    })
+
+    if (!response.ok) {
+      let errMessage = 'Failed to reissue onboarding credentials'
+      try {
+        const errJson = await response.json()
+        if (errJson.message) errMessage = errJson.message
+      } catch {}
+      throw new Error(errMessage)
+    }
+
+    const blob = await response.blob()
+    const url = window.URL.createObjectURL(blob)
+    const anchor = document.createElement('a')
+    anchor.href = url
+    anchor.download = `onboarding-${id}.pdf`
+    document.body.appendChild(anchor)
+    anchor.click()
+    window.URL.revokeObjectURL(url)
+    document.body.removeChild(anchor)
+  },
+
   // Licenses & Machine Management
   getLicenses: (params: { page?: number; limit?: number; search?: string; status?: string; edition?: string; bindingStatus?: string } = {}) => {
     const query = new URLSearchParams()

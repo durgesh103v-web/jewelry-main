@@ -1,4 +1,5 @@
 const express = require('express')
+const mongoose = require('mongoose')
 const router = express.Router()
 const { AdminUser } = require('../models/AdminUser')
 const { Shop } = require('../models/Shop')
@@ -839,6 +840,117 @@ router.post('/owners/:id/rotate-recovery-key', requireSuperAdmin, adminActionLim
   } catch (err) {
     console.error('Recovery key rotation error:', err)
     return res.status(500).json({ success: false, message: 'Failed to rotate master recovery key.' })
+  }
+})
+
+/**
+ * POST /api/admin/owners/:id/reissue-onboarding-pdf
+ * Rotates all one-time credentials and returns a replacement onboarding PDF.
+ */
+router.post('/owners/:id/reissue-onboarding-pdf', requireSuperAdmin, adminActionLimiter, async (req, res) => {
+  let session
+  try {
+    const owner = await OwnerAccount.findById(req.params.id)
+    if (!owner) {
+      return res.status(404).json({ success: false, message: 'Owner account not found.' })
+    }
+
+    const shop = await Shop.findById(owner.shopId)
+    if (!shop) {
+      return res.status(404).json({ success: false, message: 'Showroom not found for this owner account.' })
+    }
+
+    if (!shop.licenseId) {
+      return res.status(409).json({ success: false, message: 'No product license is linked to this showroom.' })
+    }
+
+    const license = await License.findById(shop.licenseId)
+    if (!license) {
+      return res.status(404).json({ success: false, message: 'Linked product license not found.' })
+    }
+    if (['REVOKED', 'EXPIRED'].includes(license.status)) {
+      return res.status(409).json({ success: false, message: 'Credentials cannot be reissued for a revoked or expired license.' })
+    }
+
+    const temporaryPassword = generateTemporaryPassword()
+    const recoveryKey = generateRecoveryKey()
+    const productKey = generateProductKey(license.edition)
+    const productKeyParts = productKey.split('-')
+    const productKeyMasked = `${productKeyParts[0]}-${productKeyParts[1]}-****-****-${productKeyParts[4]}`
+    const passwordHash = await hashPassword(temporaryPassword)
+    const recoveryKeyHash = hashSecretKey(recoveryKey)
+    const productKeyHash = hashSecretKey(productKey)
+
+    const pdfBuffer = await generateOnboardingPdf({
+      shopName: shop.shopName,
+      shopId: shop.shopId,
+      ownerName: shop.ownerName,
+      username: owner.username,
+      temporaryPassword,
+      recoveryKey,
+      productKey,
+      edition: license.edition,
+      maxAllowedMachines: license.maxAllowedMachines || shop.maxAllowedMachines || 1
+    })
+
+    session = await mongoose.startSession()
+    await session.withTransaction(async () => {
+      const currentOwner = await OwnerAccount.findById(owner._id).session(session)
+      const currentShop = currentOwner ? await Shop.findById(currentOwner.shopId).session(session) : null
+      const currentLicense = currentShop?.licenseId
+        ? await License.findById(currentShop.licenseId).session(session)
+        : null
+
+      if (
+        !currentOwner ||
+        !currentShop ||
+        !currentLicense ||
+        !currentShop._id.equals(shop._id) ||
+        !currentLicense._id.equals(license._id)
+      ) {
+        throw new Error('Owner, showroom, or linked license changed during credential replacement. Please retry.')
+      }
+
+      currentOwner.passwordHash = passwordHash
+      currentOwner.isTemporaryPassword = true
+      currentOwner.passwordVersion = (currentOwner.passwordVersion || 1) + 1
+      currentOwner.recoveryKeyHash = recoveryKeyHash
+      currentOwner.recoveryKeyVersion = (currentOwner.recoveryKeyVersion || 1) + 1
+      currentOwner.credentialVersion = (currentOwner.credentialVersion || 1) + 1
+
+      currentLicense.productKey = undefined
+      currentLicense.productKeyHash = productKeyHash
+      currentLicense.productKeyMasked = productKeyMasked
+
+      await currentOwner.save({ session })
+      await currentLicense.save({ session })
+    })
+
+    await logAudit({
+      adminId: req.admin._id,
+      adminUsername: req.admin.username,
+      action: 'OWNER_CREDENTIAL_BUNDLE_REISSUED',
+      targetType: 'OWNER_ACCOUNT',
+      targetId: owner.username,
+      details: {
+        shopId: shop.shopId,
+        shopName: shop.shopName,
+        licenseId: license._id,
+        reissuedBy: req.admin.username
+      },
+      ipAddress: getClientIp(req),
+      userAgent: req.headers['user-agent']
+    })
+
+    res.setHeader('Content-Type', 'application/pdf')
+    res.setHeader('Content-Disposition', `attachment; filename="onboarding-${shop.shopId}.pdf"`)
+    res.setHeader('Content-Length', pdfBuffer.length)
+    return res.end(pdfBuffer)
+  } catch (err) {
+    console.error('Credential bundle reissue error:', err)
+    return res.status(500).json({ success: false, message: 'Failed to reissue onboarding credentials.' })
+  } finally {
+    if (session) await session.endSession()
   }
 })
 

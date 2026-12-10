@@ -20,11 +20,12 @@
  *     - Rejects future version (400)
  *     - Rejects stale version (400)
  *     - Idempotent repeated acknowledgment (200)
- * 13. Audit log creation for OWNER_ACCOUNT_PROVISIONED
- * 14. Verification: No embedded private keys in license-server.client.ts
- * 15. Verification: No hardcoded fallback keys in auth.service.ts
- * 16. Verification: Additive migration 031 structure
- * 17. Sandbox cleanup: Database automatically dropped after run
+ * 13. Complete credential replacement returns a PDF and invalidates prior credentials
+ * 14. Audit log creation for OWNER_ACCOUNT_PROVISIONED
+ * 15. Verification: No embedded private keys in license-server.client.ts
+ * 16. Verification: No hardcoded fallback keys in auth.service.ts
+ * 17. Verification: Additive migration 031 structure
+ * 18. Sandbox cleanup: Database automatically dropped after run
  */
 
 const fs = require('fs')
@@ -39,7 +40,7 @@ const { Shop } = require('./models/Shop')
 const { OwnerAccount } = require('./models/OwnerAccount')
 const { License } = require('./models/License')
 const { AuditLog } = require('./models/AuditLog')
-const { hashPassword } = require('./services/credential.service')
+const { hashPassword, hashSecretKey } = require('./services/credential.service')
 
 const baseUri = process.env.MONGODB_URI
 const sandboxUri = baseUri.replace(/\/[^/?]+(\?|$)/, '/jerp_test_p6$1')
@@ -456,9 +457,46 @@ async function runPhase6Tests() {
     console.log('  ✓ Rule 3: Idempotent repeated acknowledgment accepted with 200')
 
     // ------------------------------------------------------------------------
-    // TEST 13: Audit Log Verification
+    // TEST 13: Reissue all onboarding credentials and PDF
     // ------------------------------------------------------------------------
-    console.log('\n[Test 13] Audit Log Creation for OWNER_ACCOUNT_PROVISIONED')
+    console.log('\n[Test 13] Reissue complete onboarding credential bundle')
+    const ownerBeforeReissue = await OwnerAccount.findById(ownerId)
+    const licenseBeforeReissue = await License.findOne({ shopId: shop.id })
+    const pdfRes = await agent
+      .post(`/api/admin/owners/${ownerId}/reissue-onboarding-pdf`)
+      .set('X-Requested-With', 'XMLHttpRequest')
+      .buffer(true)
+      .parse((response, callback) => {
+        const chunks = []
+        response.on('data', (chunk) => chunks.push(chunk))
+        response.on('end', () => callback(null, Buffer.concat(chunks)))
+      })
+
+    assert.strictEqual(pdfRes.status, 200)
+    assert.match(pdfRes.headers['content-type'], /application\/pdf/)
+    assert.ok(Buffer.isBuffer(pdfRes.body), 'Credential response must contain the generated PDF')
+    assert.strictEqual(pdfRes.body.subarray(0, 4).toString(), '%PDF')
+
+    const ownerAfterReissue = await OwnerAccount.findById(ownerId)
+    const licenseAfterReissue = await License.findById(licenseBeforeReissue._id)
+    assert.notStrictEqual(ownerAfterReissue.passwordHash, ownerBeforeReissue.passwordHash)
+    assert.notStrictEqual(ownerAfterReissue.recoveryKeyHash, ownerBeforeReissue.recoveryKeyHash)
+    assert.strictEqual(ownerAfterReissue.credentialVersion, ownerBeforeReissue.credentialVersion + 1)
+    assert.notStrictEqual(licenseAfterReissue.productKeyHash, hashSecretKey(rawProductKey))
+    assert.strictEqual(licenseAfterReissue.status, licenseBeforeReissue.status)
+    assert.strictEqual(licenseAfterReissue.boundMachineId, licenseBeforeReissue.boundMachineId)
+    assert.strictEqual(licenseAfterReissue.productKey, undefined)
+
+    const oldProductKeyActivation = await request(app)
+      .post('/api/licenses/activate')
+      .send({ productKey: rawProductKey, machineId: testMachineId })
+    assert.strictEqual(oldProductKeyActivation.status, 404, 'Previous product key must no longer activate')
+    console.log('  ✓ Downloaded replacement PDF and invalidated old credentials while preserving license state')
+
+    // ------------------------------------------------------------------------
+    // TEST 14: Audit Log Verification
+    // ------------------------------------------------------------------------
+    console.log('\n[Test 14] Audit Log Creation for OWNER_ACCOUNT_PROVISIONED')
     const audit = await AuditLog.findOne({ action: 'OWNER_ACCOUNT_PROVISIONED', targetId: username })
     assert.ok(audit, 'Audit log for OWNER_ACCOUNT_PROVISIONED must exist')
     assert.strictEqual(audit.targetType, 'OWNER_ACCOUNT')
@@ -466,9 +504,9 @@ async function runPhase6Tests() {
     console.log('  ✓ Audit log created for OWNER_ACCOUNT_PROVISIONED')
 
     // ------------------------------------------------------------------------
-    // TEST 14: Client Security Inspection: No Private Key in Desktop Client
+    // TEST 15: Client Security Inspection: No Private Key in Desktop Client
     // ------------------------------------------------------------------------
-    console.log('\n[Test 14] Security Audit: Purge of DEV_SIGNING_PRIVATE_KEY from Client')
+    console.log('\n[Test 15] Security Audit: Purge of DEV_SIGNING_PRIVATE_KEY from Client')
     const clientFile = fs.readFileSync(
       path.join(__dirname, '..', 'src', 'main', 'services', 'licensing', 'license-server.client.ts'),
       'utf8'
@@ -484,9 +522,9 @@ async function runPhase6Tests() {
     console.log('  ✓ Verified: Zero private signing keys or simulation methods exist in desktop client')
 
     // ------------------------------------------------------------------------
-    // TEST 15: Client Security Inspection: No Fallback Master Recovery Key
+    // TEST 16: Client Security Inspection: No Fallback Master Recovery Key
     // ------------------------------------------------------------------------
-    console.log('\n[Test 15] Security Audit: Purge of Hardcoded Recovery Keys')
+    console.log('\n[Test 16] Security Audit: Purge of Hardcoded Recovery Keys')
     const authServiceFile = fs.readFileSync(
       path.join(__dirname, '..', 'src', 'main', 'services', 'auth.service.ts'),
       'utf8'
@@ -502,9 +540,9 @@ async function runPhase6Tests() {
     console.log('  ✓ Verified: Hardcoded JEWEL-ADMIN-RESET completely eliminated')
 
     // ------------------------------------------------------------------------
-    // TEST 16: Additive Migration 031 Inspection
+    // TEST 17: Additive Migration 031 Inspection
     // ------------------------------------------------------------------------
-    console.log('\n[Test 16] Additive Migration 031 Inspection')
+    console.log('\n[Test 17] Additive Migration 031 Inspection')
     const migFile = fs.readFileSync(
       path.join(__dirname, '..', 'src', 'main', 'database', 'migrations', '031_central_provisioning.ts'),
       'utf8'
