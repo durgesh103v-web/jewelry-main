@@ -100,6 +100,11 @@ function AuthGate(): React.JSX.Element {
     })
   }
 
+  const handleReactivateLicense = (): void => {
+    setLicenseMessage('')
+    setPhase('activate')
+  }
+
   if (phase === 'loading') {
     return (
       <main className="relative flex min-h-screen w-full items-center justify-center overflow-y-auto bg-[#f8f8f6] px-4 py-8 font-sans text-slate-900 selection:bg-amber-100 selection:text-amber-900">
@@ -144,7 +149,13 @@ function AuthGate(): React.JSX.Element {
   }
 
   if (phase === 'login' || !session) {
-    return <LoginScreen knownUsername={knownUsername} onLoggedIn={handleAuthenticated} />
+    return (
+      <LoginScreen
+        knownUsername={knownUsername}
+        onLoggedIn={handleAuthenticated}
+        onReactivateLicense={handleReactivateLicense}
+      />
+    )
   }
 
   return <App session={session} onLogout={handleLogout} />

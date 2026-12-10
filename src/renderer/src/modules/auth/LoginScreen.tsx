@@ -19,6 +19,7 @@ import { getFriendlyErrorMessage } from '../../utils/getFriendlyErrorMessage'
 type Props = {
   knownUsername: string | null
   onLoggedIn: (session: AuthSession) => void
+  onReactivateLicense: () => void
 }
 
 type Mode = 'login' | 'forgot'
@@ -32,6 +33,7 @@ const labelClass =
 function LoginScreen({
   knownUsername,
   onLoggedIn,
+  onReactivateLicense,
 }: Props): React.JSX.Element {
   const [mode, setMode] = useState<Mode>('login')
   const [username, setUsername] = useState(knownUsername ?? '')
@@ -443,6 +445,22 @@ function LoginScreen({
                 Back to Sign In
               </button>
             </form>
+          )}
+
+          {mode === 'login' && (
+            <div className="mt-5 text-center">
+              <button
+                type="button"
+                onClick={onReactivateLicense}
+                disabled={submitting}
+                className="cursor-pointer text-xs font-semibold text-amber-600 transition-colors hover:text-amber-700 disabled:opacity-50"
+              >
+                Reactivate this device
+              </button>
+              <p className="mt-1 text-[11px] text-slate-500">
+                Use after an administrator resets the machine binding. Your local business data will not be erased.
+              </p>
+            </div>
           )}
 
           {/* Security Information */}
