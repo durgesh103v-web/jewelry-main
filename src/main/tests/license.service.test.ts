@@ -60,6 +60,17 @@ export async function runLicensingTests(): Promise<void> {
     assert.strictEqual(offlineStatus.status, 'ACTIVE')
     assert.strictEqual(offlineStatus.license?.edition, 'ENTERPRISE')
     assert.ok(offlineStatus.license?.features.includes('FEATURE_CONSIGNMENT'))
+
+    licenseStorageService.setServerBlock({
+      status: 'SUSPENDED',
+      message: 'Suspended for test.'
+    })
+    assert.deepStrictEqual(licenseStorageService.getServerBlock(), {
+      status: 'SUSPENDED',
+      message: 'Suspended for test.'
+    })
+    licenseStorageService.clearServerBlock()
+    assert.strictEqual(licenseStorageService.getServerBlock(), null)
     console.log('  ✓ Passed')
   }
 

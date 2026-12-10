@@ -552,6 +552,79 @@ async function runPhase6Tests() {
     assert.ok(migFile.includes('credential_version'), 'Migration must add credential_version')
     console.log('  ✓ Verified: Migration 031 is strictly additive and idempotent')
 
+    // ------------------------------------------------------------------------
+    // TEST 18: Reset, suspension, revocation, and hardware mismatch are enforced
+    // ------------------------------------------------------------------------
+    console.log('\n[Test 18] Enforce admin license actions for existing installations')
+    const licenseForStatus = await License.findOne({ shopId: shop.id })
+    assert.ok(licenseForStatus, 'License must exist for status enforcement tests')
+    const licenseId = licenseForStatus._id.toString()
+
+    const resetMachine = await agent
+      .post(`/api/admin/licenses/${licenseId}/reset-machine`)
+      .set('X-Requested-With', 'XMLHttpRequest')
+      .send({ reason: 'Phase 6 reset enforcement test' })
+    assert.strictEqual(resetMachine.status, 200)
+
+    const resetSync = await request(app)
+      .post('/api/licenses/check-sync')
+      .send({ shopId, username, machineId: testMachineId })
+    assert.strictEqual(resetSync.status, 200)
+    assert.strictEqual(resetSync.body.blocked, true)
+    assert.strictEqual(resetSync.body.licenseStatus, 'AVAILABLE')
+
+    const resetPasswordCheck = await request(app)
+      .post('/api/licenses/verify-password')
+      .send({ shopId, username, password: 'irrelevant-test-password', machineId: testMachineId })
+    assert.strictEqual(resetPasswordCheck.status, 403)
+
+    licenseForStatus.status = 'ACTIVE'
+    licenseForStatus.boundMachineId = 'NEW-AUTHORIZED-MACHINE'
+    await licenseForStatus.save()
+
+    const mismatchSync = await request(app)
+      .post('/api/licenses/check-sync')
+      .send({ shopId, username, machineId: testMachineId })
+    assert.strictEqual(mismatchSync.status, 200)
+    assert.strictEqual(mismatchSync.body.blocked, true)
+    assert.strictEqual(mismatchSync.body.licenseStatus, 'MACHINE_MISMATCH')
+
+    const suspendLicense = await agent
+      .post(`/api/admin/licenses/${licenseId}/status`)
+      .set('X-Requested-With', 'XMLHttpRequest')
+      .send({ status: 'SUSPENDED', reason: 'Phase 6 suspension enforcement test' })
+    assert.strictEqual(suspendLicense.status, 200)
+
+    const suspendedSync = await request(app)
+      .post('/api/licenses/check-sync')
+      .send({ shopId, username, machineId: 'NEW-AUTHORIZED-MACHINE' })
+    assert.strictEqual(suspendedSync.status, 200)
+    assert.strictEqual(suspendedSync.body.blocked, true)
+    assert.strictEqual(suspendedSync.body.licenseStatus, 'SUSPENDED')
+
+    const suspendedPasswordCheck = await request(app)
+      .post('/api/licenses/verify-password')
+      .send({ shopId, username, password: 'irrelevant-test-password', machineId: 'NEW-AUTHORIZED-MACHINE' })
+    assert.strictEqual(suspendedPasswordCheck.status, 403)
+    const suspendedRecoveryCheck = await request(app)
+      .post('/api/licenses/verify-recovery-key')
+      .send({ shopId, username, recoveryKey: 'irrelevant-test-key', machineId: 'NEW-AUTHORIZED-MACHINE' })
+    assert.strictEqual(suspendedRecoveryCheck.status, 403)
+
+    const revokeLicense = await agent
+      .post(`/api/admin/licenses/${licenseId}/status`)
+      .set('X-Requested-With', 'XMLHttpRequest')
+      .send({ status: 'REVOKED', reason: 'Phase 6 revocation enforcement test' })
+    assert.strictEqual(revokeLicense.status, 200)
+
+    const revokedSync = await request(app)
+      .post('/api/licenses/check-sync')
+      .send({ shopId, username, machineId: 'NEW-AUTHORIZED-MACHINE' })
+    assert.strictEqual(revokedSync.status, 200)
+    assert.strictEqual(revokedSync.body.blocked, true)
+    assert.strictEqual(revokedSync.body.licenseStatus, 'REVOKED')
+    console.log('  ✓ Reset, suspension, revocation, and machine mismatch block existing devices')
+
     console.log('\n=================================================================')
     console.log('🎉 ALL PHASE 6 INTEGRATION TESTS PASSED PERFECTLY!')
     console.log('=================================================================\n')

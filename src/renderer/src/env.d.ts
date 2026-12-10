@@ -2031,7 +2031,14 @@ interface Window {
       changePassword: (payload: ChangePasswordPayload) => Promise<{ success: boolean }>
       resetPassword: (payload: ResetPasswordPayload) => Promise<{ success: boolean }>
       provisionOwner: (payload: ProvisionOwnerPayload) => Promise<AuthSession>
-      checkSync: () => Promise<{ success: boolean; syncPending: boolean; serverCredentialVersion?: number; isTemporaryPassword?: boolean; message?: string }>
+      checkSync: () => Promise<{
+        success: boolean
+        syncPending: boolean
+        blocked?: boolean
+        serverCredentialVersion?: number
+        isTemporaryPassword?: boolean
+        message?: string
+      }>
     }
 
     license: {

@@ -44,6 +44,10 @@ export type StoredLicenseData = {
   lastVerifiedTimestamp: number
   storedMachineId: string
   activatedAt: string
+  serverBlock?: {
+    status: string
+    message: string
+  }
 }
 
 export type LicenseInfo = {

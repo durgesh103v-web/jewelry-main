@@ -6,7 +6,12 @@ import { getDatabase } from '../database/connection'
 import { hashPassword, verifyPassword } from './user.service'
 import { firmService } from './firm.service'
 import { machineIdentityService } from './licensing/machine-identity.service'
-import { licenseServerClient } from './licensing/license-server.client'
+import { licenseStorageService } from './licensing/license-storage.service'
+import {
+  licenseServerClient,
+  type CheckSyncParams,
+  type CheckSyncResult
+} from './licensing/license-server.client'
 
 export type BusinessType = 'WHOLESALE' | 'RETAIL'
 
@@ -189,6 +194,26 @@ function recordFailedAttempt(): void {
 function recordSuccessfulAttempt(): void {
   failedLoginAttempts = 0
   lockoutUntil = 0
+}
+
+async function checkAndRememberLicenseStatus(params: CheckSyncParams): Promise<CheckSyncResult> {
+  const status = await licenseServerClient.checkSync(params)
+  if (!status.success) return status
+
+  try {
+    if (status.blocked) {
+      licenseStorageService.setServerBlock({
+        status: status.licenseStatus || status.shopStatus || 'BLOCKED',
+        message: status.message || 'This license is no longer active on this device.'
+      })
+    } else {
+      licenseStorageService.clearServerBlock()
+    }
+  } catch (error) {
+    console.error('Unable to persist central license status:', error)
+  }
+
+  return status
 }
 
 export const authService = {
@@ -379,6 +404,52 @@ export const authService = {
 
     const centralShopId = user.central_shop_id || getCentralShopId()
     const machineId = machineIdentityService.getMachineId()
+    let previousSyncStatus: CheckSyncResult | undefined
+    const cachedServerBlock = licenseStorageService.getServerBlock()
+
+    if (cachedServerBlock) {
+      if (!centralShopId) {
+        throw new Error(cachedServerBlock.message)
+      }
+
+      try {
+        previousSyncStatus = await checkAndRememberLicenseStatus({
+          shopId: centralShopId,
+          username: user.username,
+          machineId,
+          localCredentialVersion: user.credential_version || 1
+        })
+      } catch {
+        throw new Error(cachedServerBlock.message)
+      }
+
+      if (!previousSyncStatus.success || previousSyncStatus.blocked) {
+        throw new Error(previousSyncStatus.message || cachedServerBlock.message)
+      }
+
+      if (licenseStorageService.getServerBlock()) {
+        throw new Error(
+          'The license is active, but its previous block could not be cleared locally. Please restart the application.'
+        )
+      }
+    }
+
+    if (centralShopId && !previousSyncStatus) {
+      try {
+        previousSyncStatus = await checkAndRememberLicenseStatus({
+          shopId: centralShopId,
+          username: user.username,
+          machineId,
+          localCredentialVersion: user.credential_version || 1
+        })
+      } catch {
+        // Preserve offline login when there is no previously confirmed server block.
+      }
+    }
+
+    if (previousSyncStatus?.success && previousSyncStatus.blocked) {
+      throw new Error(previousSyncStatus.message || 'This license is no longer active on this device.')
+    }
 
     // 1. Primary check: Verify against local scrypt password hash
     let isValid = verifyPassword(data.password, user.password_hash)
@@ -388,18 +459,8 @@ export const authService = {
       if (isValid) {
         // Local hash matched. If online, check whether central server has pending credential updates.
         try {
-          const syncStatus = await licenseServerClient.checkSync({
-            shopId: centralShopId,
-            username: user.username,
-            machineId,
-            localCredentialVersion: user.credential_version || 1
-          })
-
-          if (syncStatus.success && syncStatus.blocked && syncStatus.message) {
-            throw new Error(syncStatus.message)
-          }
-
-          if (syncStatus.success && syncStatus.syncPending) {
+          const syncStatus = previousSyncStatus
+          if (syncStatus?.success && syncStatus.syncPending) {
             // Central server has a newer credential version!
             // Test if the password entered matches the newly issued central credentials.
             const verifyRes = await licenseServerClient.verifyPassword({
@@ -686,7 +747,7 @@ export const authService = {
     }
 
     const machineId = machineIdentityService.getMachineId()
-    return await licenseServerClient.checkSync({
+    return await checkAndRememberLicenseStatus({
       shopId: centralShop,
       username: user.username,
       machineId,

@@ -1939,7 +1939,7 @@ const api = {
       ipcRenderer.invoke('auth:reset-password', payload),
     provisionOwner: (payload: ProvisionOwnerPayload): Promise<AuthSession> =>
       ipcRenderer.invoke('auth:provision-owner', payload),
-    checkSync: (): Promise<any> =>
+    checkSync: (): Promise<{ success: boolean; syncPending: boolean; blocked?: boolean; message?: string }> =>
       ipcRenderer.invoke('auth:check-sync')
   },
 

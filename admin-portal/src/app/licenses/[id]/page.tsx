@@ -345,7 +345,7 @@ export default function LicenseDetailsPage() {
                 )}
               </div>
               <p className="text-[11px] text-slate-500">
-                Authorizes hardware transfer or replacement. Clears bound machine ID while preserving complete activation history.
+                Authorizes hardware transfer or replacement. The old terminal is blocked at its next sign-in check; an already-open session is not checked in the background.
               </p>
               <button
                 type="button"
@@ -369,7 +369,7 @@ export default function LicenseDetailsPage() {
                 </span>
               </div>
               <p className="text-[11px] text-slate-500">
-                Control commercial entitlement. Suspended licenses cannot be verified by client terminals.
+                Suspension and revocation block access at the next sign-in check. The desktop does not poll license status while in use.
               </p>
               <div className="flex items-center gap-2">
                 {license.status !== 'ACTIVE' && license.status !== 'AVAILABLE' && (

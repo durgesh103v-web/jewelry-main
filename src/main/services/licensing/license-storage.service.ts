@@ -66,6 +66,16 @@ function decryptString(buffer: Buffer): string {
   return fallbackDecrypt(buffer)
 }
 
+function saveStoredLicenseData(data: StoredLicenseData): void {
+  const dir = getLicenseDirPath()
+  if (!fs.existsSync(dir)) {
+    fs.mkdirSync(dir, { recursive: true })
+  }
+
+  const encrypted = encryptString(JSON.stringify(data))
+  fs.writeFileSync(getLicenseFilePath(), encrypted)
+}
+
 export const licenseStorageService = {
   getFilePath(): string {
     return getLicenseFilePath()
@@ -88,9 +98,7 @@ export const licenseStorageService = {
       activatedAt: new Date().toISOString()
     }
 
-    const json = JSON.stringify(data)
-    const encrypted = encryptString(json)
-    fs.writeFileSync(getLicenseFilePath(), encrypted)
+    saveStoredLicenseData(data)
   },
 
   loadLicense(): StoredLicenseData | null {
@@ -119,9 +127,27 @@ export const licenseStorageService = {
     if (!existing) return
 
     existing.lastVerifiedTimestamp = timestamp
-    const json = JSON.stringify(existing)
-    const encrypted = encryptString(json)
-    fs.writeFileSync(getLicenseFilePath(), encrypted)
+    saveStoredLicenseData(existing)
+  },
+
+  getServerBlock(): StoredLicenseData['serverBlock'] | null {
+    return this.loadLicense()?.serverBlock ?? null
+  },
+
+  setServerBlock(block: NonNullable<StoredLicenseData['serverBlock']>): void {
+    const existing = this.loadLicense()
+    if (!existing) return
+
+    existing.serverBlock = block
+    saveStoredLicenseData(existing)
+  },
+
+  clearServerBlock(): void {
+    const existing = this.loadLicense()
+    if (!existing?.serverBlock) return
+
+    delete existing.serverBlock
+    saveStoredLicenseData(existing)
   },
 
   clearLicense(): void {

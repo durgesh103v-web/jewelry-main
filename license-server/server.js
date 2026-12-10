@@ -597,6 +597,59 @@ app.post('/api/licenses/deactivate', activationLimiter, async (req, res) => {
 // ----------------------------------------------------------------------------
 // 3.4. CREDENTIAL SYNCHRONIZATION TELEMETRY & ACKNOWLEDGEMENT
 // ----------------------------------------------------------------------------
+function getLicenseBlock(license, machineId) {
+  if (!license) {
+    return {
+      status: 'NOT_FOUND',
+      message: 'No active license was found for this showroom.'
+    }
+  }
+
+  if (license.status === 'SUSPENDED') {
+    return {
+      status: 'SUSPENDED',
+      message: 'The commercial license for this showroom has been suspended.'
+    }
+  }
+
+  if (license.status === 'REVOKED') {
+    return {
+      status: 'REVOKED',
+      message: 'The commercial license for this showroom has been permanently revoked.'
+    }
+  }
+
+  if (license.status === 'EXPIRED') {
+    return {
+      status: 'EXPIRED',
+      message: 'The commercial license for this showroom has expired.'
+    }
+  }
+
+  if (license.status === 'AVAILABLE') {
+    return {
+      status: 'AVAILABLE',
+      message: 'This license was unbound by the administrator and is no longer authorized on this device.'
+    }
+  }
+
+  if (license.status !== 'ACTIVE') {
+    return {
+      status: license.status,
+      message: 'This license is no longer active on this device. Contact the administrator.'
+    }
+  }
+
+  if (license.boundMachineId !== machineId) {
+    return {
+      status: 'MACHINE_MISMATCH',
+      message: 'This license is no longer bound to this device. Contact the administrator.'
+    }
+  }
+
+  return null
+}
+
 app.post('/api/licenses/check-sync', syncLimiter, async (req, res) => {
   try {
     const { shopId, username, machineId, localCredentialVersion = 1 } = req.body
@@ -607,7 +660,13 @@ app.post('/api/licenses/check-sync', syncLimiter, async (req, res) => {
 
     const shop = await Shop.findOne({ shopId: String(shopId).trim().toUpperCase() })
     if (!shop) {
-      return res.json({ success: true, syncPending: false, shopStatus: 'NOT_FOUND' })
+      return res.json({
+        success: true,
+        syncPending: false,
+        shopStatus: 'NOT_FOUND',
+        blocked: true,
+        message: 'This showroom is no longer available.'
+      })
     }
 
     // Surface shop suspension / archive so the desktop app can block login
@@ -625,31 +684,35 @@ app.post('/api/licenses/check-sync', syncLimiter, async (req, res) => {
 
     const license = await License.findById(shop.licenseId)
     if (!license) {
-      return res.json({ success: true, syncPending: false, licenseStatus: 'NOT_FOUND' })
-    }
-
-    // Surface license suspension / revocation
-    if (license.status !== 'ACTIVE') {
       return res.json({
         success: true,
         syncPending: false,
-        licenseStatus: license.status,
-        blocked: license.status === 'SUSPENDED' || license.status === 'REVOKED',
-        message: license.status === 'SUSPENDED'
-          ? 'The commercial license for this showroom has been suspended.'
-          : license.status === 'REVOKED'
-          ? 'The commercial license for this showroom has been permanently revoked.'
-          : `License status: ${license.status}`
+        licenseStatus: 'NOT_FOUND',
+        blocked: true,
+        message: 'No active license was found for this showroom.'
       })
     }
 
-    if (license.boundMachineId !== machineId) {
-      return res.json({ success: true, syncPending: false, licenseStatus: 'MACHINE_MISMATCH' })
+    const licenseBlock = getLicenseBlock(license, machineId)
+    if (licenseBlock) {
+      return res.json({
+        success: true,
+        syncPending: false,
+        licenseStatus: licenseBlock.status,
+        blocked: true,
+        message: licenseBlock.message
+      })
     }
 
     const owner = await OwnerAccount.findOne({ shopId: shop._id })
     if (!owner) {
-      return res.json({ success: true, syncPending: false })
+      return res.json({
+        success: true,
+        syncPending: false,
+        shopStatus: 'ACTIVE',
+        licenseStatus: 'ACTIVE',
+        blocked: false
+      })
     }
 
     const serverVersion = owner.credentialVersion || 1
@@ -699,8 +762,9 @@ app.post('/api/licenses/verify-password', verifyCredentialsLimiter, async (req, 
     }
 
     const license = await License.findById(shop.licenseId)
-    if (!license || license.status === 'REVOKED' || license.boundMachineId !== machineId) {
-      return res.status(403).json({ success: false, message: 'License hardware binding mismatch or license revoked.' })
+    const licenseBlock = getLicenseBlock(license, machineId)
+    if (licenseBlock) {
+      return res.status(403).json({ success: false, message: licenseBlock.message })
     }
 
     const owner = await OwnerAccount.findOne({ shopId: shop._id })
@@ -746,8 +810,9 @@ app.post('/api/licenses/verify-recovery-key', verifyCredentialsLimiter, async (r
     }
 
     const license = await License.findById(shop.licenseId)
-    if (!license || license.status === 'REVOKED' || license.boundMachineId !== machineId) {
-      return res.status(403).json({ success: false, message: 'License hardware binding mismatch or license revoked.' })
+    const licenseBlock = getLicenseBlock(license, machineId)
+    if (licenseBlock) {
+      return res.status(403).json({ success: false, message: licenseBlock.message })
     }
 
     const owner = await OwnerAccount.findOne({ shopId: shop._id })
